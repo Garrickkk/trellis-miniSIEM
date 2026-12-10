@@ -54,3 +54,32 @@ jobs:
         with:
           sarif_file: semgrep.sarif
           category: semgrep
+
+  pip-audit:
+    name: pip-audit (dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pipx install pip-audit==2.10.1
+      # Every version is pinned, so this only looks them up: no install, no build.
+      # --strict fails if a package can't be checked instead of skipping it.
+      - id: audit
+        run: >-
+          pip-audit -r requirements.txt --no-deps --disable-pip --strict
+          --desc on -f markdown -o audit.md
+      # pip-audit has no SARIF output, so results go to the run's Summary page
+      - name: Write results to job summary
+        if: always()
+        env:
+          OUTCOME: ${{ steps.audit.outcome }}
+        run: |
+          {
+            echo "## pip-audit"
+            if [ "$OUTCOME" = success ]; then echo "No known vulnerabilities in requirements.txt."
+            elif [ -s audit.md ]; then cat audit.md
+            else echo "pip-audit didn't finish. See the job log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
