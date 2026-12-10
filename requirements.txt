@@ -1,2 +1,14 @@
-Flask>=3.0
-PyYAML>=6.0
+# Exact versions of everything Trellis installs, so users, tests and
+# pip-audit all get the same code. Update by bumping a pin (Dependabot does it).
+
+# direct dependencies
+Flask==3.1.3
+PyYAML==6.0.4
+
+# pulled in by Flask
+blinker==1.9.0
+click==8.5.1
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+Werkzeug==3.1.9
