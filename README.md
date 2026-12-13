@@ -6,7 +6,7 @@ into one event format, correlates them with detection rules, and shows alerts
 on a web dashboard.
 
 I built it to learn how SIEMs like Splunk and Wazuh work under the hood. It's
-the companion project to GrapeVine, my network scanner.
+the companion project to grapevine, my network scanner.
 
 ## Features
 
