@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]   # other branches are tested by their PR
   pull_request:
 
 # least privilege: jobs can read the repo and nothing else unless they ask.
