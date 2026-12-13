@@ -1,5 +1,7 @@
 # trellis
 
+[![CI](https://github.com/Garrickkk/trellis-miniSIEM/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Garrickkk/trellis-miniSIEM/actions/workflows/ci.yml)
+
 A small SIEM written in Python. It reads SSH, web server, and
 [grapevine-scanner](https://github.com/Garrickkk/grapevine-scanner) scan logs, normalizes them
 into one event format, correlates them with detection rules, and shows alerts
@@ -97,3 +99,31 @@ dashboard.
 pip install pytest
 pytest
 ```
+
+## Security pipeline
+
+Every pull request runs these checks in GitHub Actions, and `main` only
+accepts changes once all of them pass:
+
+| Check | What it catches |
+|---|---|
+| pytest | broken behavior, on Python 3.10 and the latest release |
+| Semgrep | risky code patterns like injection or debug mode (SAST) |
+| pip-audit | dependencies with known vulnerabilities |
+| Gitleaks | secrets anywhere in the git history, including deleted ones |
+
+Semgrep and Gitleaks findings are uploaded to GitHub's Security tab. Dependabot
+opens weekly update PRs, which go through the same checks.
+
+Some choices behind it:
+
+- **One required check.** A final `CI gate` job passes only if every other job
+  succeeded. A skipped or cancelled job counts as a failure, so a check that
+  didn't run can't pass.
+- **No bypass.** The branch rule applies to me too.
+- **Everything pinned.** Dependencies are exact versions, actions are pinned to
+  commit SHAs, and the Gitleaks download is checked against a SHA-256 in the
+  workflow. Dependabot waits 7 days before suggesting a new release, since
+  hijacked packages are usually caught and pulled by then.
+- **Least privilege.** Jobs can only read the repo. The two that upload
+  results get permission to do that and nothing more.
