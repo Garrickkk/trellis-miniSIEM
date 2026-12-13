@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # the exact pins in requirements.txt
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    # skip releases younger than a week: hijacked packages are usually caught
+    # and pulled within days. security updates ignore this and come at once.
+    cooldown:
+      default-days: 7
+
+  # the SHA-pinned actions in .github/workflows (updates the SHA and the version comment)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
