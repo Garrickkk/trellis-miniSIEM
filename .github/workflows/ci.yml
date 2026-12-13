@@ -4,11 +4,11 @@ on:
   push:
   pull_request:
 
-# Least privilege: jobs can read the repo and nothing else unless they ask.
+# least privilege: jobs can read the repo and nothing else unless they ask.
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the run it makes obsolete.
+# a newer push to the same branch cancels the run it makes obsolete.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx install pip-audit==2.10.1
-      # Every version is pinned, so this only looks them up: no install, no build.
+      # every version is pinned, so this only looks them up: no install, no build.
       # --strict fails if a package can't be checked instead of skipping it.
       - id: audit
         run: >-
@@ -115,3 +115,26 @@ jobs:
         with:
           sarif_file: gitleaks.sarif
           category: gitleaks
+
+  # the one check branch protection requires. Add new jobs to `needs`,
+  # not to the branch protection settings.
+  gate:
+    name: CI gate
+    needs: [test, semgrep, pip-audit, gitleaks]
+    if: always()   # run even when a needed job failed, so the gate reports it
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}   # reads no code, needs no token
+    steps:
+      - name: Pass only if every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        # skipped and cancelled count as failures: a check that didn't run didn't pass
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != success ]; then
+              echo "::error::A required job did not succeed (result: $r)"
+              exit 1
+            fi
+          done
