@@ -1,0 +1,53 @@
+rules:
+  # templates: log text is attacker-controlled, so it must stay autoescaped
+  - id: trellis-template-safe-filter
+    languages: [generic]
+    paths:
+      include: ["*.html"]
+    pattern-regex: '\|\s*safe\b'
+    message: >-
+      `|safe` turns off escaping for this value. Log text in Trellis is
+      attacker-controlled, so this can put attacker HTML on the dashboard.
+    severity: ERROR
+
+  - id: trellis-template-autoescape-off
+    languages: [generic]
+    paths:
+      include: ["*.html"]
+    pattern-regex: '\{%-?\s*autoescape\s+false'
+    message: >-
+      `autoescape false` turns off escaping for this block. Log text in Trellis
+      is attacker-controlled, so this can put attacker HTML on the dashboard.
+    severity: ERROR
+
+  # python: ways to skip or disable Jinja's escaping
+  - id: trellis-markup-non-literal
+    languages: [python]
+    patterns:
+      - pattern-either:
+          - pattern: markupsafe.Markup($X)
+          - pattern: flask.Markup($X)
+      - pattern-not: markupsafe.Markup("...")
+      - pattern-not: flask.Markup("...")
+    message: >-
+      `Markup()` marks text as already-safe HTML, so Jinja won't escape it.
+      Only wrap fixed strings, never values that could come from a log.
+    severity: ERROR
+
+  - id: trellis-render-template-string
+    languages: [python]
+    pattern: flask.render_template_string(...)
+    message: >-
+      Building templates from strings invites template injection and skips the
+      file-based autoescaping. Use render_template with a .html file.
+    severity: ERROR
+
+  - id: trellis-autoescape-disabled
+    languages: [python]
+    pattern-either:
+      - pattern: $APP.jinja_env.autoescape = False
+      - pattern: jinja2.Environment(..., autoescape=False, ...)
+    message: >-
+      Autoescaping is what keeps attacker-controlled log text from becoming
+      HTML on the dashboard. Don't turn it off.
+    severity: ERROR

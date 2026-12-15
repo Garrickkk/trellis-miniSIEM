@@ -1,0 +1,15 @@
+<!-- test cases for trellis.yml: "ruleid" lines must match, "ok" lines must not -->
+<!-- ruleid: trellis-template-safe-filter -->
+<td>{{ ev.raw|safe }}</td>
+<!-- ruleid: trellis-template-safe-filter -->
+<td>{{ ev.message | safe }}</td>
+<!-- ok: trellis-template-safe-filter -->
+<td>{{ ev.raw }}</td>
+<!-- ok: trellis-template-safe-filter -->
+<td>{{ ev.extra.safe_mode }}</td>
+<!-- ruleid: trellis-template-autoescape-off -->
+{% autoescape false %}<td>{{ ev.user }}</td>{% endautoescape %}
+<!-- ruleid: trellis-template-autoescape-off -->
+{%- autoescape false %}<td>{{ ev.user }}</td>{% endautoescape %}
+<!-- ok: trellis-template-autoescape-off -->
+{% autoescape true %}<td>{{ ev.user }}</td>{% endautoescape %}

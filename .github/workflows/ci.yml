@@ -46,9 +46,13 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx install semgrep==1.189.0
+      # our own rules must still catch their bad examples, or they protect nothing
+      - name: Test custom rules
+        run: semgrep --test --metrics=off tests/semgrep
       # --error fails the job on any finding; SARIF is written either way
       - run: >-
           semgrep scan --config p/python --config p/flask
+          --config tests/semgrep/trellis.yml
           --metrics=off --error --sarif-output=semgrep.sarif
       - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always()   # upload even when findings failed the step above
