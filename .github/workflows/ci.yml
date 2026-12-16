@@ -31,7 +31,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -r requirements.txt pytest
+      # --require-hashes: refuse any package file whose hash isn't in the requirements files
+      - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: pytest -q
 
   semgrep:
@@ -69,11 +70,12 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx install pip-audit==2.10.1
-      # every version is pinned, so this only looks them up: no install, no build.
+      # every package is pinned and hashed, so this only looks them up: no install, no build.
       # --strict fails if a package can't be checked instead of skipping it.
       - id: audit
         run: >-
-          pip-audit -r requirements.txt --no-deps --disable-pip --strict
+          pip-audit -r requirements.txt -r requirements-dev.txt
+          --require-hashes --disable-pip --strict
           --desc on -f markdown -o audit.md
       # pip-audit has no SARIF output, so results go to the run's Summary page
       - name: Write results to job summary
@@ -83,7 +85,7 @@ jobs:
         run: |
           {
             echo "## pip-audit"
-            if [ "$OUTCOME" = success ]; then echo "No known vulnerabilities in requirements.txt."
+            if [ "$OUTCOME" = success ]; then echo "No known vulnerabilities in requirements.txt or requirements-dev.txt."
             elif [ -s audit.md ]; then cat audit.md
             else echo "pip-audit didn't finish. See the job log."
             fi

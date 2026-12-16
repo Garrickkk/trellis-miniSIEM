@@ -1,0 +1,3 @@
+# Tools for testing Trellis. requirements-dev.txt is generated from this file,
+# like requirements.txt; regenerate it with the command in its header.
+pytest

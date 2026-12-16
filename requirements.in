@@ -1,0 +1,5 @@
+# What Trellis needs directly. requirements.txt is generated from this file
+# with exact versions and hashes for everything; don't edit that one by hand.
+# After changing this file, regenerate it with the command in its header.
+Flask
+PyYAML
