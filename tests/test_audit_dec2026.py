@@ -98,3 +98,38 @@ def test_absurd_repeat_count_is_capped(db, tmp_path):
     log.write_text(sshd("2026-10-31T11:00:00", "message repeated 999999999 times: "
                         "[ Failed password for deploy from 203.0.113.9 port 4000 ssh2]"))
     assert ingest(db, log).events == 1000
+
+
+# ---- 3. grapevine scans of more than one host -------------------------------------
+
+def network_scan(target: str, hosts: dict[str, list[int]]) -> str:
+    """grapevine v0.4.1 output for several hosts."""
+    lines = [f"Scanning {target} ({len(hosts)} hosts): 1024 port(s), connect scan, 100 threads", "",
+             f"Discovering hosts...  {len(hosts)} of {len(hosts)} up (1.02s)"]
+    for ip, ports in hosts.items():
+        lines += ["", ip, "  Host is up: tcp/22 open",
+                  "  PORT      STATE     SERVICE         VERSION"]
+        lines += [f"  {f'{p}/tcp':<10}open      unknown" for p in ports]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("target", ["10.0.0.0/30", "10.0.0.1 10.0.0.2"])
+def test_network_scan_keeps_hosts_apart(db, tmp_path, target):
+    first, second = tmp_path / "mon.txt", tmp_path / "tue.txt"
+    first.write_text(network_scan(target, {"10.0.0.1": [22, 8080], "10.0.0.2": [22]}))
+    result = ingest(db, first)
+    assert (result.events, result.skipped_files) == (3, [])
+    # 8080 is new on .2 but was already open on .1, which used to hide it
+    second.write_text(network_scan(target, {"10.0.0.1": [22, 8080], "10.0.0.2": [22, 8080]}))
+    ingest(db, second)
+    assert [a["host"] for a in alerts(db, "new-open-port")] == ["10.0.0.2"]
+
+
+def test_scan_of_one_named_host(db, tmp_path):   # control
+    scan = tmp_path / "scan.txt"
+    scan.write_text("Scanning web01 (10.0.0.10): 1024 port(s), connect scan, 100 threads\n\n"
+                    "10.0.0.10 (web01)\n  Host is up: tcp/22 open\n"
+                    "  PORT      STATE     SERVICE         VERSION\n"
+                    "  6379/tcp  open      redis           Redis\n")
+    ingest(db, scan)
+    assert [a["host"] for a in alerts(db, "risky-service-exposed")] == ["10.0.0.10"]
