@@ -77,3 +77,24 @@ def test_union_select_variants_are_still_caught(db, tmp_path, payload):   # cont
     log.write_text(web(f"/p?id=1%20{payload}%201"))
     ingest(db, log)
     assert "web-sql-injection" in rule_ids(db)
+
+
+# ---- 2. rsyslog folds repeated lines --------------------------------------------
+
+def test_folded_repeats_count_as_separate_failures(db, tmp_path):
+    log = tmp_path / "auth.log"
+    log.write_text(
+        failed("2026-10-31T11:00:00")
+        + sshd("2026-10-31T11:00:09", "message repeated 5 times: [ Failed password for deploy "
+                                      "from 203.0.113.9 port 4000 ssh2]")
+        + sshd("2026-10-31T11:00:12", "Accepted password for deploy from 203.0.113.9 port 4001 ssh2"))
+    assert ingest(db, log).events == 7
+    assert {"ssh-brute-force", "ssh-brute-force-success"} <= rule_ids(db)
+
+
+def test_absurd_repeat_count_is_capped(db, tmp_path):
+    """The count is just text in a log, so it can't be allowed to fill the database."""
+    log = tmp_path / "auth.log"
+    log.write_text(sshd("2026-10-31T11:00:00", "message repeated 999999999 times: "
+                        "[ Failed password for deploy from 203.0.113.9 port 4000 ssh2]"))
+    assert ingest(db, log).events == 1000
