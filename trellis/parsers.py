@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Iterable, Iterator
 from urllib.parse import unquote_plus
@@ -79,6 +80,11 @@ AUTH_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"pam_unix\(su(?:-l)?:session\): session opened for user (?P<target_user>\S+?)"
         r"(?:\(uid=\d+\))? by (?P<user>\S*?)(?:\(uid=\d+\))?$")),
 ]
+
+# rsyslog folds identical lines: "message repeated 5 times: [ Failed password ...]"
+# stands for 5 more events. Reading it as one line (or none) hides a brute force.
+REPEATED = re.compile(r"^message repeated (?P<count>\d+) times: \[ ?(?P<msg>.*)\]$")
+MAX_REPEATS = 1000   # the count is only text in a log, so don't trust a huge one
 
 SUMMARIES = {
     "ssh_failed_login": "SSH login failed for {user} from {src_ip}",
@@ -165,7 +171,10 @@ class AuthLogParser:
                 return None
             ts = _classic_timestamp(m["month"], m["day"], m["time"])
 
-        msg = m["msg"]
+        msg, repeats = m["msg"], 1
+        folded = REPEATED.match(msg)
+        if folded:
+            msg, repeats = folded["msg"], min(int(folded["count"]), MAX_REPEATS)
         for event_type, pattern in AUTH_PATTERNS:
             pm = pattern.search(msg)
             if not pm:
@@ -176,6 +185,8 @@ class AuthLogParser:
             if fields.pop("invalid", None):
                 fields["invalid_user"] = True
             fields["process"] = m["proc"]
+            if folded:
+                fields["repeated"] = repeats   # parse_lines turns this into that many events
             summary = SUMMARIES[event_type].format(
                 user=user or "?", src_ip=src_ip or "?",
                 target_user=fields.get("target_user", "?"),
@@ -187,7 +198,9 @@ class AuthLogParser:
         return None
 
     def parse_lines(self, lines: Iterable[str]) -> Iterator[Event]:
-        yield from _safe_parse(self.parse_line, lines)
+        for ev in _safe_parse(self.parse_line, lines):
+            for _ in range(ev.extra.get("repeated", 1)):
+                yield replace(ev)   # a separate Event each time: each gets its own database id
 
 
 # --------------------------------------------------------------------------
