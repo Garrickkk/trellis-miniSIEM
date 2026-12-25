@@ -14,7 +14,9 @@
     # Patterns match single OR double quotes. A trailing comment (-- or #)
     # only counts right after a quote: otherwise searching for "C#" is SQLi.
     path_decoded|regex:
-      - "union(\\s|/\\*.*\\*/)+(all\\s+)?select"
+      # (?!\*/) stops each comment at its own end. With a plain .* here, one URL
+      # with 40 comments kept the regex busy for hours.
+      - "union(?:\\s|/\\*(?:(?!\\*/)[\\s\\S])*\\*/)+(?:all\\s+)?select"
       - "[\"']\\s*(or|and)\\s+[\"']?\\w+[\"']?\\s*=\\s*[\"']?\\w+"
       - "\\b(or|and)\\s+(\\d+)\\s*=\\s*\\2\\b"
       - "\\b(sleep|benchmark|pg_sleep)\\s*\\("
