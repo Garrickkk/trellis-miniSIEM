@@ -286,7 +286,12 @@ class WebAccessLogParser:
 # GrapeVine scan results (github.com/Garrickkk/grapevine-scanner)
 # --------------------------------------------------------------------------
 
-GV_HEADER = re.compile(r"^Scanning (?P<target>\S+?)(?: \((?P<ip>[^)]+)\))?: \d+ port")
+# One host:  "Scanning web01 (10.0.0.10): 1024 port(s), ..."
+# Several:   "Scanning 10.0.0.0/24 (254 hosts): 1024 port(s), ...", and then each
+#            host's ports follow a line with its address: "10.0.0.10 (web01)"
+GV_HEADER = re.compile(r"^Scanning (?P<target>.+?)(?: \((?P<ip>[^)]+)\))?: \d+ port")
+GV_HOST_COUNT = re.compile(r"^\d+ hosts$")
+GV_HOST = re.compile(r"^(?P<ip>\d{1,3}(?:\.\d{1,3}){3})(?: \([^)]*\))?$")
 GV_PORT = re.compile(
     r"^(?P<port>\d+)/(?P<proto>tcp|udp)\s+(?P<state>open|closed|filtered)"
     r"(?:\s+(?P<service>\S+))?(?:\s+(?P<version>.+))?$"
@@ -335,7 +340,13 @@ class GrapeVineParser:
             header = GV_HEADER.match(stripped)
             if header:
                 target = header["ip"] or header["target"]
+                if GV_HOST_COUNT.match(target):
+                    target = ""   # a network, not a host: wait for the first host line
                 self._scan_no += 1
+                continue
+            host = GV_HOST.match(stripped)
+            if host:
+                target = host["ip"]
                 continue
             m = GV_PORT.match(stripped)
             if not m or not target:
