@@ -11,7 +11,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .event import Event
 
@@ -131,6 +131,18 @@ class Storage:
         ev.id = cur.lastrowid
         return ev.id
 
+    def events_between(self, start: datetime, end: datetime) -> Iterator[Event]:
+        """Events already stored from `start` to `end`, oldest first. Events
+        added while this is being read are not included."""
+        newest = self.conn.execute("SELECT MAX(id) FROM events").fetchone()[0] or 0
+        for r in self.conn.execute(
+                "SELECT * FROM events WHERE ts_epoch >= ? AND ts_epoch <= ? AND id <= ?"
+                " ORDER BY ts_epoch, id", (_epoch(start), _epoch(end), newest)):
+            yield Event(timestamp=datetime.fromisoformat(r["ts"]), source=r["source"],
+                        event_type=r["event_type"], host=r["host"], src_ip=r["src_ip"],
+                        user=r["user"], message=r["message"], raw=r["raw"],
+                        extra=json.loads(r["extra"]), id=r["id"])
+
     def search_events(self, q: str = "", source: str = "", event_type: str = "",
                       src_ip: str = "", since: float | None = None,
                       limit: int = 200, offset: int = 0) -> list[sqlite3.Row]:
@@ -179,22 +191,26 @@ class Storage:
         """Fold more events into an existing alert instead of raising a new one.
         This is alert suppression: 500 failed logins from one IP should be one
         alert with 500 events, not 100 alerts."""
-        last = max(e.timestamp for e in events)
+        times = [e.timestamp for e in events]
         self.conn.executemany(
             "INSERT OR IGNORE INTO alert_events (alert_id, event_id) VALUES (?,?)",
             [(alert_id, e.id) for e in events if e.id is not None])
         self.conn.execute(
-            "UPDATE alerts SET last_seen = MAX(last_seen, ?),"
+            "UPDATE alerts SET first_seen = MIN(first_seen, ?), last_seen = MAX(last_seen, ?),"
             " event_count = (SELECT COUNT(*) FROM alert_events WHERE alert_id = ?)"
-            " WHERE id = ?", (_epoch(last), alert_id, alert_id))
+            " WHERE id = ?", (_epoch(min(times)), _epoch(max(times)), alert_id, alert_id))
 
-    def recent_alert(self, rule_id: str, group_key: str) -> sqlite3.Row | None:
-        """The latest not-closed alert for this rule and group, used to keep
-        suppression working across separate runs of the program."""
+    def alert_near(self, rule_id: str, group_key: str, ts: datetime,
+                   margin: float) -> sqlite3.Row | None:
+        """The latest not-closed alert for this rule and group whose events are
+        within `margin` seconds of `ts`, used to keep suppression working
+        across separate runs of the program."""
+        t = _epoch(ts)
         return self.conn.execute(
-            "SELECT id, last_seen FROM alerts WHERE rule_id = ? AND group_key = ?"
-            " AND status != 'closed' ORDER BY last_seen DESC LIMIT 1",
-            (rule_id, group_key)).fetchone()
+            "SELECT id, first_seen, last_seen FROM alerts WHERE rule_id = ? AND group_key = ?"
+            " AND status != 'closed' AND first_seen <= ? AND last_seen >= ?"
+            " ORDER BY last_seen DESC LIMIT 1",
+            (rule_id, group_key, t + margin, t - margin)).fetchone()
 
     def list_alerts(self, severity: str = "", status: str = "", rule_id: str = "",
                     limit: int = 200) -> list[sqlite3.Row]:

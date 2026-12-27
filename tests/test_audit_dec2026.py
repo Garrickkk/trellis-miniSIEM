@@ -71,6 +71,7 @@ def test_sqli_rule_cannot_be_hung_by_one_request(tmp_path):
 @pytest.mark.parametrize("payload", [
     "union%20select", "UNION%20ALL%20SELECT", "union/**/select", "union/*a*//*b*/select",
     "union%20/*x*/%20all%20select", "union/*%0a*/select",
+    "union/**/all/**/select", "union/*x*/distinct/*y*/select", "union%20distinct%20select",
 ])
 def test_union_select_variants_are_still_caught(db, tmp_path, payload):   # control
     log = tmp_path / "access.log"
@@ -133,3 +134,130 @@ def test_scan_of_one_named_host(db, tmp_path):   # control
                     "  6379/tcp  open      redis           Redis\n")
     ingest(db, scan)
     assert [a["host"] for a in alerts(db, "risky-service-exposed")] == ["10.0.0.10"]
+
+
+# ---- 8. live mode kept the database locked ------------------------------------------
+
+def test_watch_releases_the_database_after_uninteresting_lines(db, tmp_path):
+    """Lines without a known event still move the read position. That write was
+    left open, so closing an alert on the dashboard failed with a 500."""
+    log = tmp_path / "auth.log"
+    log.write_text(failed("2026-10-31T11:00:00"))
+    store = Storage(db)
+    pipe = Pipeline(store, RULES)
+    pipe.ingest([log])
+    with open(log, "a") as f:
+        f.write("2026-10-31T11:05:00+07:00 web01 CRON[9]: pam_unix(cron:session): session opened\n")
+    polls = iter([False, True])
+    pipe.watch([log], interval=0, stop=lambda: next(polls))
+    assert not store.conn.in_transaction
+    store.close()
+
+
+# ---- 9. importing older logs ---------------------------------------------------------
+
+def brute_force(day: int, hour: int = 11) -> str:
+    return "".join(failed(f"2026-10-{day:02d}T{hour}:00:{s:02d}") for s in range(6))
+
+
+def test_older_attack_gets_its_own_alert(db, tmp_path):
+    new, old = tmp_path / "auth.log", tmp_path / "auth.log.1"
+    new.write_text(brute_force(31))
+    old.write_text(brute_force(1))
+    ingest(db, new)
+    assert ingest(db, old).new_alerts == 1
+    assert [a["event_count"] for a in alerts(db, "ssh-brute-force")] == [6, 6]
+
+
+def test_older_attack_in_the_same_run_as_live_events(db, tmp_path):
+    """The in-memory shortcut must follow the same rule as the database lookup."""
+    new, old = tmp_path / "auth.log", tmp_path / "auth.log.1"
+    new.write_text(brute_force(31))
+    old.write_text(brute_force(1))
+    store = Storage(db)
+    pipe = Pipeline(store, RULES)
+    pipe.ingest([new])
+    pipe.ingest([old])
+    store.close()
+    assert len(alerts(db, "ssh-brute-force")) == 2
+
+
+def test_slightly_older_events_still_join_the_alert(db, tmp_path):
+    """Within the suppression time they belong together, and the alert's first
+    seen time has to move back to cover them."""
+    new, old = tmp_path / "auth.log", tmp_path / "auth.log.1"
+    new.write_text(brute_force(31, hour=11))
+    old.write_text(failed("2026-10-31T10:55:00"))
+    ingest(db, new)
+    before = alerts(db, "ssh-brute-force")[0]
+    ingest(db, old)
+    (after,) = alerts(db, "ssh-brute-force")
+    assert after["event_count"] == 7
+    assert before["first_seen"] - after["first_seen"] == 300
+
+
+# ---- 10. one attack read in two runs ---------------------------------------------------
+
+LOGIN = sshd("2026-10-31T11:00:30", "Accepted password for deploy from 203.0.113.9 port 4001 ssh2")
+
+
+def append(path, text):
+    with open(path, "a") as f:
+        f.write(text)
+
+
+def test_brute_force_then_login_in_the_next_run(db, tmp_path):
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31))
+    ingest(db, log)
+    append(log, LOGIN)
+    ingest(db, log)
+    (alert,) = alerts(db, "ssh-brute-force-success")
+    assert alert["event_count"] == 7   # the six failures are attached as evidence
+
+
+def test_threshold_reached_across_runs(db, tmp_path):
+    log = tmp_path / "auth.log"
+    lines = brute_force(31).splitlines(keepends=True)
+    log.write_text("".join(lines[:3]))
+    ingest(db, log)
+    assert alerts(db) == []
+    append(log, "".join(lines[3:]))
+    ingest(db, log)
+    assert [a["event_count"] for a in alerts(db, "ssh-brute-force")] == [6]
+
+
+def test_logs_can_be_ingested_in_any_order(db, tmp_path):
+    """The login is already stored when the web scan that came before it is read."""
+    auth, access = tmp_path / "auth.log", tmp_path / "access.log"
+    auth.write_text(LOGIN)
+    access.write_text("".join(web(f"/x{i}", status=404) for i in range(10)))
+    ingest(db, auth)
+    ingest(db, access)
+    assert "web-recon-then-ssh-login" in rule_ids(db)
+
+
+def test_watch_picks_up_an_attack_from_before_it_started(db, tmp_path):
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31))
+    ingest(db, log)
+    append(log, LOGIN)
+    store = Storage(db)
+    polls = iter([False, True])
+    Pipeline(store, RULES).watch([log], interval=0, stop=lambda: next(polls))
+    store.close()
+    assert "ssh-brute-force-success" in rule_ids(db)
+
+
+def test_stored_events_never_raise_an_alert_again(db, tmp_path):   # control
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31) + LOGIN)
+    ingest(db, log)
+    store = Storage(db)
+    raised = store.list_alerts()
+    for a in raised:
+        store.set_alert_status(a["id"], "closed")
+    store.close()
+    append(log, sshd("2026-10-31T11:00:40", "Failed password for bob from 198.51.100.7 port 1 ssh2"))
+    ingest(db, log)
+    assert len(alerts(db)) == len(raised)

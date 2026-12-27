@@ -8,12 +8,13 @@ files like `tail -F`, processing new lines as they're written.
 
 from __future__ import annotations
 
+import heapq
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 
 from .event import Event
 from .parsers import LOCAL_TZ, PARSERS, GrapeVineParser, detect_parser
@@ -36,13 +37,21 @@ class Pipeline:
         self.storage = storage
         self.detector = Detector(rules, storage)
         self.on_alert = on_alert
+        self._needs_history = True   # the detector hasn't seen what earlier runs stored
 
     def process(self, events: Iterable[Event]) -> IngestResult:
         result = IngestResult()
-        for ev in sorted(events, key=lambda e: e.timestamp):
-            self.storage.add_event(ev)
-            result.events += 1
-            for det in self.detector.process(ev):
+        new = sorted(events, key=lambda e: e.timestamp)
+        history = self._history(new) if self._needs_history and new else ()
+        new_ids = set()
+        for ev in heapq.merge(history, new, key=lambda e: e.timestamp):
+            stored = ev.id is not None
+            if not stored:
+                new_ids.add(self.storage.add_event(ev))
+                result.events += 1
+            for det in self.detector.process(ev, stored=stored):
+                if stored and not any(e.id in new_ids for e in det.events):
+                    continue   # an earlier run already dealt with this one
                 if det.extend_alert_id is not None:
                     self.storage.extend_alert(det.extend_alert_id, det.events)
                     continue
@@ -53,6 +62,14 @@ class Pipeline:
                     self.on_alert(alert_id, det)
         self.storage.commit()
         return result
+
+    def _history(self, new: list[Event]) -> Iterator[Event]:
+        """Stored events from around the time of the new ones, so an attack is
+        still recognized when its log lines were read by different runs."""
+        self._needs_history = False
+        self.detector.forget_progress()
+        window = timedelta(seconds=self.detector.longest_window)
+        return self.storage.events_between(new[0].timestamp - window, new[-1].timestamp + window)
 
     # ---- files ----------------------------------------------------------
 
@@ -111,6 +128,7 @@ class Pipeline:
         return parser
 
     def ingest(self, paths: Iterable[str | Path], log_type: str | None = None) -> IngestResult:
+        self._needs_history = True   # these files may cover any period
         events: list[Event] = []
         skipped = []
         for p in paths:
@@ -134,4 +152,8 @@ class Pipeline:
                 parsed = self.read_new_events(p, log_type)
                 if parsed:
                     self.process(parsed)
+                else:
+                    # The read position may have moved. Save it now: an open write
+                    # keeps the database locked for the dashboard.
+                    self.storage.commit()
             time.sleep(interval)
