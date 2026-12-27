@@ -134,3 +134,21 @@ def test_scan_of_one_named_host(db, tmp_path):   # control
                     "  6379/tcp  open      redis           Redis\n")
     ingest(db, scan)
     assert [a["host"] for a in alerts(db, "risky-service-exposed")] == ["10.0.0.10"]
+
+
+# ---- 8. live mode kept the database locked ------------------------------------------
+
+def test_watch_releases_the_database_after_uninteresting_lines(db, tmp_path):
+    """Lines without a known event still move the read position. That write was
+    left open, so closing an alert on the dashboard failed with a 500."""
+    log = tmp_path / "auth.log"
+    log.write_text(failed("2026-10-31T11:00:00"))
+    store = Storage(db)
+    pipe = Pipeline(store, RULES)
+    pipe.ingest([log])
+    with open(log, "a") as f:
+        f.write("2026-10-31T11:05:00+07:00 web01 CRON[9]: pam_unix(cron:session): session opened\n")
+    polls = iter([False, True])
+    pipe.watch([log], interval=0, stop=lambda: next(polls))
+    assert not store.conn.in_transaction
+    store.close()
