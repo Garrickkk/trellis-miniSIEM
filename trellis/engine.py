@@ -134,4 +134,8 @@ class Pipeline:
                 parsed = self.read_new_events(p, log_type)
                 if parsed:
                     self.process(parsed)
+                else:
+                    # The read position may have moved. Save it now: an open write
+                    # keeps the database locked for the dashboard.
+                    self.storage.commit()
             time.sleep(interval)
