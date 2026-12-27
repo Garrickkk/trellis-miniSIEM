@@ -209,9 +209,10 @@ class Detection:
 class Detector:
     """Stateful rule evaluation. Feed events in time order with `process()`.
 
-    State (sliding windows, sequence progress, suppression) lives in memory,
-    so it resets when the program restarts. new_value state is persisted in
-    the database because a baseline must survive restarts to be useful.
+    Sliding windows and sequence progress live in memory. After a restart the
+    pipeline rebuilds them by passing in events that are already stored, with
+    `stored=True`. new_value state is persisted in the database because a
+    baseline must survive restarts to be useful.
     """
 
     def __init__(self, rules: list[Rule], storage):
@@ -224,14 +225,23 @@ class Detector:
         # (rule_id, group) -> (alert_id, times of its first and last event)
         self.active: dict[tuple[str, str], tuple[int, datetime, datetime]] = {}
         self.rules_by_id = {r.id: r for r in rules}
+        self.windowed = [r for r in rules if r.type in ("threshold", "sequence")]
+        self.longest_window = max((r.window for r in self.windowed), default=0)
         self._seen = 0
         self._latest: datetime | None = None
 
     SWEEP_EVERY = 5000
 
-    def process(self, ev: Event) -> list[Detection]:
+    def forget_progress(self) -> None:
+        """Drop half-finished windows and sequences, before rebuilding them."""
+        self.windows.clear()
+        self.seq.clear()
+
+    def process(self, ev: Event, stored: bool = False) -> list[Detection]:
+        """Check one event against every rule. For an event from an earlier run
+        (`stored`), only the rules that count or combine events matter."""
         out = []
-        for rule in self.rules:
+        for rule in self.windowed if stored else self.rules:
             det = getattr(self, f"_{rule.type}")(rule, ev)
             if det:
                 out.append(det)

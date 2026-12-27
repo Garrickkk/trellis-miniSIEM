@@ -194,3 +194,70 @@ def test_slightly_older_events_still_join_the_alert(db, tmp_path):
     (after,) = alerts(db, "ssh-brute-force")
     assert after["event_count"] == 7
     assert before["first_seen"] - after["first_seen"] == 300
+
+
+# ---- 10. one attack read in two runs ---------------------------------------------------
+
+LOGIN = sshd("2026-10-31T11:00:30", "Accepted password for deploy from 203.0.113.9 port 4001 ssh2")
+
+
+def append(path, text):
+    with open(path, "a") as f:
+        f.write(text)
+
+
+def test_brute_force_then_login_in_the_next_run(db, tmp_path):
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31))
+    ingest(db, log)
+    append(log, LOGIN)
+    ingest(db, log)
+    (alert,) = alerts(db, "ssh-brute-force-success")
+    assert alert["event_count"] == 7   # the six failures are attached as evidence
+
+
+def test_threshold_reached_across_runs(db, tmp_path):
+    log = tmp_path / "auth.log"
+    lines = brute_force(31).splitlines(keepends=True)
+    log.write_text("".join(lines[:3]))
+    ingest(db, log)
+    assert alerts(db) == []
+    append(log, "".join(lines[3:]))
+    ingest(db, log)
+    assert [a["event_count"] for a in alerts(db, "ssh-brute-force")] == [6]
+
+
+def test_logs_can_be_ingested_in_any_order(db, tmp_path):
+    """The login is already stored when the web scan that came before it is read."""
+    auth, access = tmp_path / "auth.log", tmp_path / "access.log"
+    auth.write_text(LOGIN)
+    access.write_text("".join(web(f"/x{i}", status=404) for i in range(10)))
+    ingest(db, auth)
+    ingest(db, access)
+    assert "web-recon-then-ssh-login" in rule_ids(db)
+
+
+def test_watch_picks_up_an_attack_from_before_it_started(db, tmp_path):
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31))
+    ingest(db, log)
+    append(log, LOGIN)
+    store = Storage(db)
+    polls = iter([False, True])
+    Pipeline(store, RULES).watch([log], interval=0, stop=lambda: next(polls))
+    store.close()
+    assert "ssh-brute-force-success" in rule_ids(db)
+
+
+def test_stored_events_never_raise_an_alert_again(db, tmp_path):   # control
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31) + LOGIN)
+    ingest(db, log)
+    store = Storage(db)
+    raised = store.list_alerts()
+    for a in raised:
+        store.set_alert_status(a["id"], "closed")
+    store.close()
+    append(log, sshd("2026-10-31T11:00:40", "Failed password for bob from 198.51.100.7 port 1 ssh2"))
+    ingest(db, log)
+    assert len(alerts(db)) == len(raised)

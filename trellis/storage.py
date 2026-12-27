@@ -11,7 +11,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .event import Event
 
@@ -130,6 +130,18 @@ class Storage:
              ev.host, ev.src_ip, ev.user, ev.message, ev.raw, json.dumps(ev.extra)))
         ev.id = cur.lastrowid
         return ev.id
+
+    def events_between(self, start: datetime, end: datetime) -> Iterator[Event]:
+        """Events already stored from `start` to `end`, oldest first. Events
+        added while this is being read are not included."""
+        newest = self.conn.execute("SELECT MAX(id) FROM events").fetchone()[0] or 0
+        for r in self.conn.execute(
+                "SELECT * FROM events WHERE ts_epoch >= ? AND ts_epoch <= ? AND id <= ?"
+                " ORDER BY ts_epoch, id", (_epoch(start), _epoch(end), newest)):
+            yield Event(timestamp=datetime.fromisoformat(r["ts"]), source=r["source"],
+                        event_type=r["event_type"], host=r["host"], src_ip=r["src_ip"],
+                        user=r["user"], message=r["message"], raw=r["raw"],
+                        extra=json.loads(r["extra"]), id=r["id"])
 
     def search_events(self, q: str = "", source: str = "", event_type: str = "",
                       src_ip: str = "", since: float | None = None,
