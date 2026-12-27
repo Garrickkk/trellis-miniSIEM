@@ -221,8 +221,8 @@ class Detector:
         self.windows: dict[tuple[str, str], deque[Event]] = defaultdict(deque)
         # (rule_id, group, step_index) -> deque of events for sequence rules
         self.seq: dict[tuple[str, str, int], deque[Event]] = defaultdict(deque)
-        # (rule_id, group) -> (alert_id, time of last event folded in)
-        self.active: dict[tuple[str, str], tuple[int, Any]] = {}
+        # (rule_id, group) -> (alert_id, times of its first and last event)
+        self.active: dict[tuple[str, str], tuple[int, datetime, datetime]] = {}
         self.rules_by_id = {r.id: r for r in rules}
         self._seen = 0
         self._latest: datetime | None = None
@@ -258,13 +258,13 @@ class Detector:
             del self.windows[key]
         for key in [k for k, q in self.seq.items() if not q or stale(k[0], q[-1].timestamp, "window")]:
             del self.seq[key]
-        for key in [k for k, (_, last) in self.active.items() if stale(k[0], last, "suppress")]:
+        for key in [k for k, (_, _, last) in self.active.items() if stale(k[0], last, "suppress")]:
             del self.active[key]
 
     def record_alert(self, det: Detection, alert_id: int) -> None:
         """Called after the caller stores a new alert, to start suppression."""
-        last = max(e.timestamp for e in det.events)
-        self.active[(det.rule.id, det.group_key)] = (alert_id, last)
+        times = [e.timestamp for e in det.events]
+        self.active[(det.rule.id, det.group_key)] = (alert_id, min(times), max(times))
 
     # -- suppression ------------------------------------------------------
 
@@ -273,20 +273,27 @@ class Detector:
 
         Checks memory first, then the database, so suppression still works
         when the program is restarted between runs (e.g. ingesting a new
-        scan every day must not re-raise last week's still-open alert)."""
+        scan every day must not re-raise last week's still-open alert).
+
+        "Recent" works in both directions: an event from long before the
+        alert, read from an older log file, is a different attack."""
         key = (rule.id, group)
+        margin = timedelta(seconds=rule.suppress)
+
+        def near(entry) -> bool:
+            return entry[1] - margin <= ev.timestamp <= entry[2] + margin
+
         entry = self.active.get(key)
-        if entry is None:
-            row = self.storage.recent_alert(rule.id, group)
-            if row is not None:
-                entry = (row["id"], datetime.fromtimestamp(row["last_seen"], tz=timezone.utc))
-        if entry is not None:
-            alert_id, last = entry
-            if ev.timestamp - last <= timedelta(seconds=rule.suppress):
-                self.active[key] = (alert_id, max(last, ev.timestamp))
-                return Detection(rule, [ev], group, extend_alert_id=alert_id)
+        if entry is None or not near(entry):
             self.active.pop(key, None)
-        return None
+            row = self.storage.alert_near(rule.id, group, ev.timestamp, rule.suppress)
+            if row is None:
+                return None
+            entry = (row["id"], *(datetime.fromtimestamp(row[c], tz=timezone.utc)
+                                  for c in ("first_seen", "last_seen")))
+        alert_id, first, last = entry
+        self.active[key] = (alert_id, min(first, ev.timestamp), max(last, ev.timestamp))
+        return Detection(rule, [ev], group, extend_alert_id=alert_id)
 
     # -- rule types -------------------------------------------------------
 

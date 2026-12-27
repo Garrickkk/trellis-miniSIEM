@@ -152,3 +152,45 @@ def test_watch_releases_the_database_after_uninteresting_lines(db, tmp_path):
     pipe.watch([log], interval=0, stop=lambda: next(polls))
     assert not store.conn.in_transaction
     store.close()
+
+
+# ---- 9. importing older logs ---------------------------------------------------------
+
+def brute_force(day: int, hour: int = 11) -> str:
+    return "".join(failed(f"2026-10-{day:02d}T{hour}:00:{s:02d}") for s in range(6))
+
+
+def test_older_attack_gets_its_own_alert(db, tmp_path):
+    new, old = tmp_path / "auth.log", tmp_path / "auth.log.1"
+    new.write_text(brute_force(31))
+    old.write_text(brute_force(1))
+    ingest(db, new)
+    assert ingest(db, old).new_alerts == 1
+    assert [a["event_count"] for a in alerts(db, "ssh-brute-force")] == [6, 6]
+
+
+def test_older_attack_in_the_same_run_as_live_events(db, tmp_path):
+    """The in-memory shortcut must follow the same rule as the database lookup."""
+    new, old = tmp_path / "auth.log", tmp_path / "auth.log.1"
+    new.write_text(brute_force(31))
+    old.write_text(brute_force(1))
+    store = Storage(db)
+    pipe = Pipeline(store, RULES)
+    pipe.ingest([new])
+    pipe.ingest([old])
+    store.close()
+    assert len(alerts(db, "ssh-brute-force")) == 2
+
+
+def test_slightly_older_events_still_join_the_alert(db, tmp_path):
+    """Within the suppression time they belong together, and the alert's first
+    seen time has to move back to cover them."""
+    new, old = tmp_path / "auth.log", tmp_path / "auth.log.1"
+    new.write_text(brute_force(31, hour=11))
+    old.write_text(failed("2026-10-31T10:55:00"))
+    ingest(db, new)
+    before = alerts(db, "ssh-brute-force")[0]
+    ingest(db, old)
+    (after,) = alerts(db, "ssh-brute-force")
+    assert after["event_count"] == 7
+    assert before["first_seen"] - after["first_seen"] == 300
