@@ -71,6 +71,7 @@ def test_sqli_rule_cannot_be_hung_by_one_request(tmp_path):
 @pytest.mark.parametrize("payload", [
     "union%20select", "UNION%20ALL%20SELECT", "union/**/select", "union/*a*//*b*/select",
     "union%20/*x*/%20all%20select", "union/*%0a*/select",
+    "union/**/all/**/select", "union/*x*/distinct/*y*/select", "union%20distinct%20select",
 ])
 def test_union_select_variants_are_still_caught(db, tmp_path, payload):   # control
     log = tmp_path / "access.log"

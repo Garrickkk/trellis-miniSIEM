@@ -16,7 +16,8 @@
     path_decoded|regex:
       # (?!\*/) stops each comment at its own end. With a plain .* here, one URL
       # with 40 comments kept the regex busy for hours.
-      - "union(?:\\s|/\\*(?:(?!\\*/)[\\s\\S])*\\*/)+(?:all\\s+)?select"
+      # Comments work as spaces in SQL, so allow them after all/distinct too.
+      - "union(?:\\s|/\\*(?:(?!\\*/)[\\s\\S])*\\*/)+(?:(?:all|distinct)(?:\\s|/\\*(?:(?!\\*/)[\\s\\S])*\\*/)+)?select"
       - "[\"']\\s*(or|and)\\s+[\"']?\\w+[\"']?\\s*=\\s*[\"']?\\w+"
       - "\\b(or|and)\\s+(\\d+)\\s*=\\s*\\2\\b"
       - "\\b(sleep|benchmark|pg_sleep)\\s*\\("
