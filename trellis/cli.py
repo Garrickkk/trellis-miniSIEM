@@ -69,14 +69,18 @@ def check_files(paths: list[str]) -> list[str]:
     return paths
 
 
+def warn_unknown_format(path: str) -> None:
+    print(f"warning: couldn't recognize the format of {path}; try --type "
+          f"{{{','.join(PARSERS)}}}", file=sys.stderr)
+
+
 # ---- commands --------------------------------------------------------------
 
 def cmd_ingest(args) -> int:
     pipe = make_pipeline(args)
     result = pipe.ingest(check_files(args.files), log_type=args.type)
     for f in result.skipped_files:
-        print(f"warning: couldn't recognize the format of {f}; try --type "
-              f"{{{','.join(PARSERS)}}}", file=sys.stderr)
+        warn_unknown_format(f)
     print(f"\nIngested {result.events} events, {result.new_alerts} new alerts -> {args.db}")
     return 0
 
@@ -98,7 +102,8 @@ def cmd_watch(args) -> int:
                     pipe.storage.set_file_state(str(Path(f).resolve()), st.st_ino, st.st_size,
                                                 st.st_mtime_ns)
             pipe.storage.commit()
-        pipe.watch(args.files, log_type=args.type, interval=args.interval)
+        pipe.watch(args.files, log_type=args.type, interval=args.interval,
+                   on_unknown=warn_unknown_format)
     except KeyboardInterrupt:
         print("\nStopped.")
     return 0

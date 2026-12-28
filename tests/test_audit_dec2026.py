@@ -282,3 +282,18 @@ def test_windows_line_endings(db, tmp_path):   # control
     log = tmp_path / "auth.log"
     log.write_text(brute_force(31), newline="\r\n")
     assert ingest(db, log).events == 6
+
+
+# ---- 12. live mode and files it can't read -----------------------------------------------
+
+def test_watch_warns_once_about_an_unknown_format(tmp_path, monkeypatch, capsys):
+    from trellis import cli
+    junk = tmp_path / "junk.log"
+    junk.write_text("this is not a log\n")
+    polls = iter([False, False, False, True])
+    watch = Pipeline.watch
+    monkeypatch.setattr(Pipeline, "watch", lambda self, *a, **kw: watch(
+        self, *a, **{**kw, "interval": 0, "stop": lambda: next(polls)}))
+    # "-q" hides alerts, not problems
+    cli.main(["--db", str(tmp_path / "t.db"), "watch", "-q", "--from-start", str(junk)])
+    assert capsys.readouterr().err.count(f"couldn't recognize the format of {junk}") == 1
