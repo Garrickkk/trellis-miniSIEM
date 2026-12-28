@@ -261,3 +261,24 @@ def test_stored_events_never_raise_an_alert_again(db, tmp_path):   # control
     append(log, sshd("2026-10-31T11:00:40", "Failed password for bob from 198.51.100.7 port 1 ssh2"))
     ingest(db, log)
     assert len(alerts(db)) == len(raised)
+
+
+# ---- 11. forged lines ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("char", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\r"])
+def test_only_a_newline_ends_a_log_line(db, tmp_path, char):
+    """Python's splitlines() also splits on characters that a user can put in a
+    command or a URL, which let them write a whole fake log line."""
+    log = tmp_path / "auth.log"
+    log.write_text("2026-10-31T11:00:00+07:00 web01 sudo: bob : TTY=pts/0 ; PWD=/ ; USER=root ; "
+                   "COMMAND=/bin/ls " + char +
+                   sshd("2026-10-31T11:00:01", "Accepted password for root from 10.0.0.5 port 22 ssh2"),
+                   encoding="utf-8", newline="")
+    assert ingest(db, log).events == 1
+    assert "ssh-root-login" not in rule_ids(db)
+
+
+def test_windows_line_endings(db, tmp_path):   # control
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31), newline="\r\n")
+    assert ingest(db, log).events == 6
