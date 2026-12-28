@@ -109,7 +109,10 @@ class Pipeline:
             end = data.rfind(b"\n") + 1
             if end == 0:
                 return []
-        lines = data[:end].decode("utf-8", errors="replace").splitlines()
+        # Not splitlines(): it also splits on characters like U+2028, and whoever
+        # gets one of those into a log could forge a whole line after it.
+        lines = [line.removesuffix("\r")
+                 for line in data[:end].decode("utf-8", errors="replace").split("\n")]
         self.storage.set_file_state(path, st.st_ino, offset + end, st.st_mtime_ns)
         return list(parser.parse_lines(lines))
 
