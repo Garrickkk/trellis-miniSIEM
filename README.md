@@ -17,7 +17,7 @@ the companion project to grapevine, my network scanner.
 - **Four rule types**: `match` (one suspicious event), `threshold` (N events in
   a time window), `sequence` (ordered steps, like failed logins followed by a
   success), and `new_value` (like a port that wasn't open in the last scan).
-- **20 detection rules** in YAML for SSH brute force, privilege escalation, web
+- **21 detection rules** in YAML for SSH brute force, privilege escalation, web
   attacks and newly exposed services, each mapped to MITRE ATT&CK.
 - **Web dashboard** to triage alerts, see the events behind each one, and
   search all events.

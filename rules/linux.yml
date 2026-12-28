@@ -48,6 +48,20 @@
   threshold: 3
   window: 300
 
+- id: sudo-attempts-exhausted
+  name: sudo gave up after repeated wrong passwords
+  description: >
+    A user got the sudo password wrong three or more times in one command, so
+    sudo gave up. Within one command, sudo's log has a single failure line and
+    this summary, which is why sudo-password-failures doesn't count them.
+  severity: medium
+  mitre: [T1548.003]
+  type: match
+  where:
+    event_type: sudo_attempts_exhausted
+    attempts|gte: 3
+  group_by: [user]
+
 - id: sudo-not-allowed
   name: Unauthorized sudo attempt
   description: A user who isn't allowed to use sudo tried to.
