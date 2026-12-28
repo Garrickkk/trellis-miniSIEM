@@ -297,3 +297,17 @@ def test_watch_warns_once_about_an_unknown_format(tmp_path, monkeypatch, capsys)
     # "-q" hides alerts, not problems
     cli.main(["--db", str(tmp_path / "t.db"), "watch", "-q", "--from-start", str(junk)])
     assert capsys.readouterr().err.count(f"couldn't recognize the format of {junk}") == 1
+
+
+# ---- 13. wrong sudo passwords within one command --------------------------------------------
+
+@pytest.mark.parametrize("summary, alerted", [
+    ("3 incorrect password attempts", True),
+    ("1 incorrect password attempt", False),   # control: a typo, then Ctrl+C
+])
+def test_sudo_giving_up_after_three_wrong_passwords(db, tmp_path, summary, alerted):
+    log = tmp_path / "auth.log"
+    log.write_text(f"2026-10-31T11:00:08+07:00 web01 sudo:      bob : {summary} ; TTY=pts/0 ; "
+                   "PWD=/home/bob ; USER=root ; COMMAND=/bin/bash\n")
+    ingest(db, log)
+    assert ("sudo-attempts-exhausted" in rule_ids(db)) is alerted
