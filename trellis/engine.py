@@ -145,14 +145,20 @@ class Pipeline:
         return result
 
     def watch(self, paths: list[str | Path], log_type: str | None = None,
-              interval: float = 1.0, stop: Callable[[], bool] = lambda: False) -> None:
+              interval: float = 1.0, stop: Callable[[], bool] = lambda: False,
+              on_unknown: Callable[[str], None] = lambda path: None) -> None:
         """Poll files for new lines forever (Ctrl+C to stop). Polling is used
-        instead of inotify so it works the same on Linux, macOS and Windows."""
+        instead of inotify so it works the same on Linux, macOS and Windows.
+        `on_unknown` is called once for each file whose format isn't recognized."""
+        unknown = set()
         while not stop():
             for p in paths:
                 if not os.path.exists(p):
                     continue
                 parsed = self.read_new_events(p, log_type)
+                if parsed is None and p not in unknown:
+                    unknown.add(p)
+                    on_unknown(str(p))
                 if parsed:
                     self.process(parsed)
                 else:
