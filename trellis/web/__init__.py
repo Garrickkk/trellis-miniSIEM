@@ -15,7 +15,14 @@ from ..storage import SEVERITY_ORDER, Storage
 RANGES = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": None}
 
 
-def create_app(db_path: str, rules: list[Rule] | None = None) -> Flask:
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+ALL_ADDRESSES = {"0.0.0.0", "::"}
+
+
+def create_app(db_path: str, rules: list[Rule] | None = None,
+               listen_on: str = "127.0.0.1") -> Flask:
+    """`listen_on` is the address the server will use. The dashboard only
+    answers requests made to that address or to this computer's local names."""
     app = Flask(__name__)
     app.config["DB_PATH"] = db_path
     rules = rules or []
@@ -31,6 +38,21 @@ def create_app(db_path: str, rules: list[Rule] | None = None) -> Flask:
         store = g.pop("db", None)
         if store:
             store.close()
+
+    @app.before_request
+    def check_host():
+        """Stop DNS rebinding: a website can point its own name at 127.0.0.1,
+        and your browser would then let it read this dashboard. The Host header
+        gives it away. Listening on every address means being reachable under
+        names we can't know, so there's nothing to check then."""
+        if listen_on in ALL_ADDRESSES:
+            return
+        try:
+            name = urlsplit("//" + request.headers.get("Host", "")).hostname
+        except ValueError:
+            name = None
+        if name not in LOCAL_HOSTS | {listen_on.lower()}:
+            abort(400)
 
     # ---- template helpers -----------------------------------------------
 

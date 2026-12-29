@@ -111,7 +111,7 @@ def cmd_watch(args) -> int:
 
 def start_server_thread(args) -> None:
     from .web import create_app
-    app = create_app(args.db, load_rules(args.rules))
+    app = create_app(args.db, load_rules(args.rules), listen_on=args.host)
     t = threading.Thread(target=lambda: app.run(host=args.host, port=args.port,
                                                 use_reloader=False), daemon=True)
     t.start()
@@ -120,7 +120,7 @@ def start_server_thread(args) -> None:
 
 def cmd_serve(args) -> int:
     from .web import create_app
-    app = create_app(args.db, load_rules(args.rules))
+    app = create_app(args.db, load_rules(args.rules), listen_on=args.host)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         if args.debug:
             # Flask's debugger runs arbitrary Python from the browser
