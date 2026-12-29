@@ -5,17 +5,20 @@ the ones marked as controls, which check that a fix didn't over-correct."""
 
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from trellis.engine import Pipeline
-from trellis.rules import load_rules
+from trellis.event import Event
+from trellis.rules import Detector, load_rules, rule_from_dict
 from trellis.storage import Storage
 from trellis.web import create_app
 
 ROOT = Path(__file__).resolve().parent.parent
 RULES = load_rules(ROOT / "rules")
+T0 = datetime(2026, 10, 31, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -365,3 +368,36 @@ def test_commands_pass_on_the_listening_address(tmp_path, monkeypatch, command):
     files = [str(log)] if command[0] == "watch" else []
     cli.main(["--db", str(tmp_path / "t.db"), *command, "--host", "192.168.1.20", *files])
     assert seen == ["192.168.1.20"]
+
+
+# ---- 19. counting distinct values --------------------------------------------------------------
+
+def test_distinct_counting_does_not_slow_down_with_the_window():
+    """Every event used to recount the whole window: 8,000 404s for one URL took
+    about ten times as long as 8,000 normal requests. Counts the reads of the
+    field instead of measuring time, which would be flaky."""
+    reads = 0
+
+    class CountingEvent(Event):
+        def get(self, name):
+            nonlocal reads
+            reads += name == "path"
+            return super().get(name)
+
+    det = Detector([rule_from_dict({
+        "id": "x", "name": "x", "type": "threshold", "severity": "low", "group_by": ["src_ip"],
+        "distinct": "path", "threshold": 20, "window": 60})], Storage(":memory:"))
+    n = 500
+    for i in range(n):
+        det.process(CountingEvent(T0 + timedelta(milliseconds=i), "web", "http_request",
+                                  src_ip="203.0.113.9", extra={"path": "/same"}))
+    assert reads <= 2 * n   # once going into the window, once coming out
+
+
+def test_distinct_values_leave_the_window():   # control
+    det = Detector([rule_from_dict({
+        "id": "x", "name": "x", "type": "threshold", "severity": "low",
+        "distinct": "path", "threshold": 3, "window": 10})], Storage(":memory:"))
+    hits = [bool(det.process(Event(T0 + timedelta(seconds=s), "web", "x", extra={"path": p})))
+            for s, p in [(0, "/a"), (1, "/b"), (11, "/b"), (12, "/c"), (13, "/a")]]
+    assert hits == [False, False, False, False, True]   # the first /a is gone by the time /c comes

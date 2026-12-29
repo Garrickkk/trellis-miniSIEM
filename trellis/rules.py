@@ -27,7 +27,7 @@ rules or use a list of values.
 from __future__ import annotations
 
 import re
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -206,6 +206,34 @@ class Detection:
     extend_alert_id: int | None = None
 
 
+class Window:
+    """The recent events of one group for a threshold rule. Keeps a running
+    count of the distinct values, because recounting them for every event gets
+    very slow in a flood."""
+
+    def __init__(self):
+        self.events: deque[Event] = deque()
+        self.values: Counter[str] = Counter()
+
+    def add(self, ev: Event, distinct: str) -> None:
+        self.events.append(ev)
+        if distinct:
+            self.values[str(ev.get(distinct))] += 1
+
+    def drop_before(self, cutoff: datetime, distinct: str) -> None:
+        while self.events and self.events[0].timestamp < cutoff:
+            old = self.events.popleft()
+            if distinct:
+                value = str(old.get(distinct))
+                self.values[value] -= 1
+                if not self.values[value]:
+                    del self.values[value]
+
+    def clear(self) -> None:
+        self.events.clear()
+        self.values.clear()
+
+
 class Detector:
     """Stateful rule evaluation. Feed events in time order with `process()`.
 
@@ -218,8 +246,8 @@ class Detector:
     def __init__(self, rules: list[Rule], storage):
         self.rules = rules
         self.storage = storage
-        # (rule_id, group) -> deque of events inside the window
-        self.windows: dict[tuple[str, str], deque[Event]] = defaultdict(deque)
+        # (rule_id, group) -> events inside the window
+        self.windows: dict[tuple[str, str], Window] = defaultdict(Window)
         # (rule_id, group, step_index) -> deque of events for sequence rules
         self.seq: dict[tuple[str, str, int], deque[Event]] = defaultdict(deque)
         # (rule_id, group) -> (alert_id, times of its first and last event)
@@ -264,7 +292,8 @@ class Detector:
             rule = self.rules_by_id.get(rule_id)
             return rule is None or now - ts > timedelta(seconds=getattr(rule, attr))
 
-        for key in [k for k, q in self.windows.items() if not q or stale(k[0], q[-1].timestamp, "window")]:
+        for key in [k for k, w in self.windows.items()
+                    if not w.events or stale(k[0], w.events[-1].timestamp, "window")]:
             del self.windows[key]
         for key in [k for k, q in self.seq.items() if not q or stale(k[0], q[-1].timestamp, "window")]:
             del self.seq[key]
@@ -326,14 +355,12 @@ class Detector:
             return folded
 
         win = self.windows[(rule.id, group)]
-        win.append(ev)
-        cutoff = ev.timestamp - timedelta(seconds=rule.window)
-        while win and win[0].timestamp < cutoff:
-            win.popleft()
+        win.add(ev, rule.distinct)
+        win.drop_before(ev.timestamp - timedelta(seconds=rule.window), rule.distinct)
 
-        count = len({str(e.get(rule.distinct)) for e in win}) if rule.distinct else len(win)
+        count = len(win.values) if rule.distinct else len(win.events)
         if count >= rule.threshold:
-            events = list(win)
+            events = list(win.events)
             win.clear()
             return Detection(rule, events, group)
         return None
