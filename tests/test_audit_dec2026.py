@@ -401,3 +401,34 @@ def test_distinct_values_leave_the_window():   # control
     hits = [bool(det.process(Event(T0 + timedelta(seconds=s), "web", "x", extra={"path": p})))
             for s, p in [(0, "/a"), (1, "/b"), (11, "/b"), (12, "/c"), (13, "/a")]]
     assert hits == [False, False, False, False, True]   # the first /a is gone by the time /c comes
+
+
+# ---- 20. sequences with three steps ---------------------------------------------------------------
+
+@pytest.mark.parametrize("order, evidence", [
+    ("abc", "abc"),
+    ("babc", "abc"),     # an early b used to hide the attack that followed it
+    ("abbc", "abbc"),
+    ("bac", None),       # control: b never came after a
+    ("acb", None),       # control: c came too early
+])
+def test_three_step_sequence(order, evidence):
+    det = Detector([rule_from_dict({
+        "id": "x", "name": "x", "type": "sequence", "severity": "low", "window": 60,
+        "steps": [{"where": {"event_type": t}} for t in "abc"]})], Storage(":memory:"))
+    hits = []
+    for i, t in enumerate(order):
+        hits += det.process(Event(T0 + timedelta(seconds=i), "test", t))
+    assert [e.event_type for d in hits for e in d.events] == list(evidence or "")
+
+
+def test_three_step_sequence_with_min_count():
+    det = Detector([rule_from_dict({
+        "id": "x", "name": "x", "type": "sequence", "severity": "low", "window": 60,
+        "steps": [{"where": {"event_type": "a"}}, {"where": {"event_type": "b"}, "min_count": 2},
+                  {"where": {"event_type": "c"}}]})], Storage(":memory:"))
+    def run(order, start):
+        return [d for i, t in enumerate(order)
+                for d in det.process(Event(T0 + timedelta(seconds=start + i), "test", t))]
+    assert run("babc", 0) == []          # only one b after the a
+    assert len(run("babbc", 1000)) == 1

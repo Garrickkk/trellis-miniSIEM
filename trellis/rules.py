@@ -382,16 +382,30 @@ class Detector:
             return None
 
         # Final step seen: walk backwards checking each earlier step happened,
-        # in order, inside the window.
+        # in order, inside the window. Only the latest `min_count` events of a
+        # step decide where the step before it must end: a stray early match
+        # must not hide the real one that came later.
         boundary = ev.timestamp
-        chain: list[Event] = [ev]
+        found: list[list[Event]] = []
         for i in range(last - 1, -1, -1):
-            q = self.seq[(rule.id, group, i)]
-            hits = [e for e in q if cutoff <= e.timestamp <= boundary and e is not ev]
-            if len(hits) < rule.steps[i].min_count:
+            need = rule.steps[i].min_count
+            hits = sorted((e for e in self.seq[(rule.id, group, i)]
+                           if cutoff <= e.timestamp <= boundary and e is not ev),
+                          key=lambda e: e.timestamp)
+            if len(hits) < need:
                 return None
-            chain = hits + chain
-            boundary = min(e.timestamp for e in hits)
+            boundary = hits[-need].timestamp if need > 0 else boundary
+            found.insert(0, hits)
+
+        # The evidence is every hit, minus those from before the previous step was done
+        chain: list[Event] = []
+        done = cutoff
+        for step, hits in zip(rule.steps, found):
+            hits = [e for e in hits if e.timestamp >= done]
+            chain += hits
+            if step.min_count > 0:
+                done = hits[step.min_count - 1].timestamp
+        chain.append(ev)
 
         for i in range(last):
             self.seq[(rule.id, group, i)].clear()
