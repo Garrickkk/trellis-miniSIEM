@@ -12,6 +12,7 @@ import pytest
 from trellis.engine import Pipeline
 from trellis.rules import load_rules
 from trellis.storage import Storage
+from trellis.web import create_app
 
 ROOT = Path(__file__).resolve().parent.parent
 RULES = load_rules(ROOT / "rules")
@@ -311,3 +312,56 @@ def test_sudo_giving_up_after_three_wrong_passwords(db, tmp_path, summary, alert
                    "PWD=/home/bob ; USER=root ; COMMAND=/bin/bash\n")
     ingest(db, log)
     assert ("sudo-attempts-exhausted" in rule_ids(db)) is alerted
+
+
+# ---- 16. the dashboard answered to any host name -------------------------------------------
+
+@pytest.mark.parametrize("host, ok", [
+    ("localhost:5000", True), ("127.0.0.1:5000", True), ("[::1]:5000", True),
+    ("evil.example", False), ("evil.example:5000", False),
+    ("localhost.evil.example", False), ("[", False),
+])
+def test_dashboard_only_answers_to_local_names(db, host, ok):
+    client = create_app(db, RULES).test_client()
+    assert (client.get("/api/alerts", headers={"Host": host}).status_code == 200) is ok
+
+
+def test_rebound_host_cannot_change_an_alert(db, tmp_path):
+    """With DNS rebinding, the Origin and Host headers match each other."""
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31))
+    ingest(db, log)
+    r = create_app(db, RULES).test_client().post(
+        "/alerts/1/status", data={"status": "closed"},
+        headers={"Host": "evil.example", "Origin": "http://evil.example"})
+    assert r.status_code == 400
+    assert alerts(db)[0]["status"] == "open"
+
+
+@pytest.mark.parametrize("listen_on, host, ok", [
+    ("192.168.1.20", "192.168.1.20:5000", True),
+    ("192.168.1.20", "evil.example", False),
+    ("0.0.0.0", "siem.lan:5000", True),   # open to the network on purpose, under any name
+])
+def test_dashboard_on_another_address(db, listen_on, host, ok):
+    client = create_app(db, RULES, listen_on=listen_on).test_client()
+    assert (client.get("/", headers={"Host": host}).status_code == 200) is ok
+
+
+@pytest.mark.parametrize("command", [["serve"], ["watch", "--serve"]])
+def test_commands_pass_on_the_listening_address(tmp_path, monkeypatch, command):
+    from trellis import cli, web as web_app
+    seen = []
+
+    class FakeApp:
+        def run(self, **kw):
+            pass
+
+    monkeypatch.setattr(web_app, "create_app",
+                        lambda *a, listen_on: seen.append(listen_on) or FakeApp())
+    monkeypatch.setattr(Pipeline, "watch", lambda self, *a, **kw: None)
+    log = tmp_path / "auth.log"
+    log.write_text(brute_force(31))
+    files = [str(log)] if command[0] == "watch" else []
+    cli.main(["--db", str(tmp_path / "t.db"), *command, "--host", "192.168.1.20", *files])
+    assert seen == ["192.168.1.20"]
