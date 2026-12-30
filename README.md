@@ -18,7 +18,8 @@ the companion project to grapevine, my network scanner.
   a time window), `sequence` (ordered steps, like failed logins followed by a
   success), and `new_value` (like a port that wasn't open in the last scan).
 - **21 detection rules** in YAML for SSH brute force, privilege escalation, web
-  attacks and newly exposed services, each mapped to MITRE ATT&CK.
+  attacks and newly exposed services. The 19 that detect attacks are mapped to
+  MITRE ATT&CK. The two scan rules report exposed ports, not attacker behavior.
 - **Web dashboard** to triage alerts, see the events behind each one, and
   search all events.
 - **Live mode** that follows log files and alerts as new lines are written.
