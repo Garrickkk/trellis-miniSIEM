@@ -130,3 +130,7 @@ Some choices behind it:
   hijacked packages are usually caught and pulled by then.
 - **Least privilege.** Jobs can only read the repo. The two that upload
   results get permission to do that and nothing more.
+
+## License
+
+[MIT](LICENSE) © 2026 Garrick Julianta Arihta
